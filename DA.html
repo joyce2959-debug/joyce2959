@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>養成模擬器：最終版 (無清潔)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #2c3e50;
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            user-select: none;
+            padding: 20px 0;
+        }
+
+        .game-container {
+            background: white;
+            padding: 25px;
+            border-radius: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            text-align: center;
+            width: 340px;
+            transition: all 0.5s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* 戰鬥模式特效 */
+        .game-container.battle-mode {
+            border: 5px solid #e74c3c;
+            background-color: #2c2c2c;
+            color: white;
+        }
+        .battle-mode .label { color: #ccc; }
+
+        /* 圖片區域 */
+        .pet-image-container {
+            width: 200px;
+            height: 200px;
+            margin: 10px auto;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        .pet-image {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            transition: transform 0.2s;
+        }
+
+        /* 動畫類別 */
+        .pet-image.action-anim { transform: scale(1.1); }
+        .pet-image.hit { animation: shake 0.3s; filter: brightness(0.5) sepia(1) saturate(5) hue-rotate(-50deg); }
+
+        /* 訊息欄 */
+        .message {
+            height: 40px;
+            color: #555;
+            font-size: 14px;
+            font-weight: bold;
+            margin: 10px 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            white-space: pre-wrap;
+        }
+        .battle-mode .message { color: #e74c3c; font-size: 16px; }
+
+        /* 數值條 - 改為單欄或調整版面 */
+        .status-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 15px;
+        }
+        /* 讓最後一個(第5個)元素跨兩欄，看起來比較整齊 */
+        .status-item:last-child {
+            grid-column: span 2;
+        }
+
+        .status-item { text-align: left; }
+        .label { font-size: 12px; color: #666; margin-bottom: 2px; font-weight: bold;}
+        .progress-bg { background: #eee; height: 6px; border-radius: 3px; overflow: hidden; }
+        .progress-fill { height: 100%; border-radius: 3px; transition: width 0.3s ease; }
+
+        /* 戰鬥介面 */
+        .battle-ui { display: none; margin-bottom: 15px; }
+        .battle-mode .battle-ui { display: block; }
+        .battle-mode .status-grid { display: none; }
+
+        .hp-box { margin-bottom: 10px; text-align: left; }
+
+        /* 按鈕區 - 調整為 3欄 */
+        .controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 8px;
+        }
+        .battle-mode .normal-controls { display: none; }
+        
+        button {
+            padding: 10px 5px; border: none; border-radius: 8px;
+            font-size: 14px; cursor: pointer; transition: transform 0.1s;
+            color: white; font-weight: bold;
+        }
+        button:active { transform: scale(0.95); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .btn-feed { background-color: #ff8e8e; }
+        .btn-play { background-color: #6eb6ff; }
+        .btn-sleep { background-color: #9c88ff; }
+        .btn-train { background-color: #e67e22; }
+        .btn-teach { background-color: #f1c40f; color: #333; }
+
+        /* 讓教導按鈕跨兩欄填滿空缺，或視情況調整 */
+        .btn-teach { grid-column: span 2; } 
+        /* 這裡稍微調整一下按鈕布局讓5個按鈕好看一點
+           目前順序：餵食、玩耍、睡覺 | 訓練、教導(跨欄)
+        */
+
+        .battle-controls { display: none; gap: 10px; grid-template-columns: 1fr 1fr; }
+        .battle-mode .battle-controls { display: grid; }
+        .btn-attack { background-color: #c0392b; font-size: 16px; }
+        .btn-heal { background-color: #2ecc71; font-size: 16px; }
+
+        .btn-reset { 
+            grid-column: span 3; background-color: #555; margin-top: 10px; display: none; 
+        }
+
+        @keyframes shake {
+            0% { transform: translate(0, 0); }
+            25% { transform: translate(-5px, 0); }
+            75% { transform: translate(5px, 0); }
+            100% { transform: translate(0, 0); }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container" id="game-container">
+        <h3 id="game-title">養成模擬器</h3>
+        
+        <div class="battle-ui">
+            <div class="hp-box">
+                <div class="label" style="color:#e74c3c">BOSS 血量: <span id="boss-hp-val">100</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="boss-hp-bar" style="width: 100%; background: #c0392b;"></div></div>
+            </div>
+            <div class="hp-box">
+                <div class="label" style="color:#2ecc71">玩家 血量: <span id="player-hp-val">100</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="player-hp-bar" style="width: 100%; background: #2ecc71;"></div></div>
+            </div>
+        </div>
+
+        <div class="pet-image-container">
+            <img id="pet-img" class="pet-image" src="" alt="Pet">
+        </div>
+        
+        <div class="message" id="msg">...</div>
+
+        <div class="status-grid" id="status-grid">
+            <div class="status-item">
+                <div class="label">餵食 <span id="hunger-val">0</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="hunger-bar" style="background: #ff8e8e;"></div></div>
+            </div>
+            <div class="status-item">
+                <div class="label">心情 <span id="fun-val">0</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="fun-bar" style="background: #6eb6ff;"></div></div>
+            </div>
+            <div class="status-item">
+                <div class="label">睡眠 <span id="energy-val">0</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="energy-bar" style="background: #9c88ff;"></div></div>
+            </div>
+            <div class="status-item">
+                <div class="label">訓練 <span id="train-val">0</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="train-bar" style="background: #e67e22;"></div></div>
+            </div>
+            <div class="status-item">
+                <div class="label">道德 <span id="moral-val">0</span></div>
+                <div class="progress-bg"><div class="progress-fill" id="moral-bar" style="background: #f1c40f;"></div></div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <div class="normal-controls" style="display: contents;">
+                <button class="btn-feed" onclick="actions.feed()">餵食</button>
+                <button class="btn-play" onclick="actions.play()">玩耍</button>
+                <button class="btn-sleep" id="sleep-btn" onclick="actions.toggleSleep()">睡覺</button>
+                
+                <button class="btn-train" onclick="actions.train()">訓練</button>
+                <button class="btn-teach" onclick="actions.teach()">教導</button>
+            </div>
+            
+            </div>
+        <div class="battle-controls">
+            <button class="btn-attack" onclick="battle.playerAttack()">⚔️ 攻擊</button>
+            <button class="btn-heal" onclick="battle.playerHeal()">💊 回血(+10)</button>
+        </div>
+
+        <button class="btn-reset" id="reset-btn" onclick="gameState.init()">重新開始</button>
+    </div>
+
+    <script>
+        // ============================================
+        // 圖片設定區 (請將你的圖片檔名填入這裡)
+        // ============================================
+        const images = {
+            // --- 基礎狀態 ---
+            baby:     'https://i.meee.com.tw/djokjSX.png',    // 普通狀態
+            sleep:    'https://i.meee.com.tw/pEExKlL.png',   // 睡眠狀態
+
+            // --- 動作狀態 (展示約1秒) ---
+            feed:     'https://i.meee.com.tw/McAkn1O.png',    // 餵食狀態
+            play:     'https://i.meee.com.tw/IPOfiQK.png',    // 玩耍狀態
+            train:    'https://i.meee.com.tw/s41cyfe.png',   // 訓練狀態
+            teach:    'https://i.meee.com.tw/vUzeodA.png',   // 教導狀態
+            
+            // --- 結局圖片 ---
+            end1:     'https://i.meee.com.tw/Q3wADz4.png',      // 結局1：六眼 (戰鬥)
+            end1_dead:'https://i.meee.com.tw/FvsXjdb.png', // 六眼死亡
+            end2:     'https://i.meee.com.tw/28axHx0.png',      // 結局2：猗窩 (直接死)
+            end3:     'https://i.meee.com.tw/KAEv8DC.png',      // 結局3：童磨
+            end4:     'https://i.meee.com.tw/NX0eEO5.png',      // 結局4：桃子
+            end5:     'https://i.meee.com.tw/jJhTeu4.png',      // 結局5：善善
+            end6:     'https://i.meee.com.tw/75q0Xqo.png',      // 結局6：岩肅
+            end7:     'https://i.meee.com.tw/L7VNl8J.png',      // 結局7：鳴柱
+            end8:     'https://i.meee.com.tw/mQIgbkr.png',      // 結局8：惡鬼 (戰鬥)
+            end8_dead:'https://i.meee.com.tw/GHT5drm.png'  // 惡鬼死亡
+        };
+
+        // ============================================
+        // 遊戲邏輯
+        // ============================================
+
+        const gameState = {
+            // 移除 clean 數值
+            stats: { 
+                hunger: 50, fun: 50, energy: 50, train: 0, moral: 0 
+            },
+            isSleeping: false,
+            isBattle: false,
+            gameLoop: null,
+            ended: false,
+
+            init: function() {
+                // 初始化 5 項數值
+                this.stats = { hunger: 50, fun: 50, energy: 50, train: 0, moral: 0 };
+                this.isSleeping = false;
+                this.isBattle = false;
+                this.ended = false;
+                
+                ui.reset();
+                ui.updatePetImage(images.baby);
+                ui.setMessage("請好好培育它，未來會變成什麼呢？");
+                
+                if(this.gameLoop) clearInterval(this.gameLoop);
+                this.gameLoop = setInterval(() => this.tick(), 1000);
+            },
+
+            tick: function() {
+                if (this.ended || this.isBattle) return;
+
+                if (this.isSleeping) {
+                    this.stats.energy += 5; 
+                    this.stats.hunger -= 1;
+                    // 睡覺不再扣清潔值
+                } else {
+                    this.stats.hunger -= 2;
+                    this.stats.fun -= 1;
+                    this.stats.energy -= 1;
+                    // 清醒不再扣清潔值
+                }
+
+                this.checkBounds();
+                ui.update();
+                this.checkEvolution();
+            },
+
+            checkBounds: function() {
+                for (let key in this.stats) {
+                    if (this.stats[key] > 100) this.stats[key] = 100;
+                    if (this.stats[key] < 0) this.stats[key] = 0;
+                }
+                if (this.isSleeping && this.stats.energy >= 100) {
+                    actions.toggleSleep();
+                    ui.setMessage("睡飽了！");
+                }
+            },
+
+            checkEvolution: function() {
+                const s = this.stats;
+
+                // 結局 7: 鳴柱 (5項數值全滿)
+                // 原本是 6 項，現在移除 clean 的檢查
+                if (s.hunger>=100 && s.fun>=100 && s.energy>=100 && s.train>=100 && s.moral>=100) {
+                    this.triggerEnd('end7', "完美！進化成【鳴柱寵物】！華麗地結束吧！");
+                    return;
+                }
+                // 結局 8: 惡鬼 (5項數值全低)
+                // 原本是 6 項，現在移除 clean 的檢查
+                if (s.hunger<30 && s.fun<30 && s.energy<30 && s.train<30 && s.moral<30) {
+                    this.startBattle(8);
+                    return;
+                }
+                
+                // 其他結局條件不變 (因為原本就不依賴清潔值)
+                // 結局 1: 六眼
+                if (s.moral < 50 && s.train >= 100 && s.hunger >= 80 && s.fun < 50) {
+                    this.startBattle(1);
+                    return;
+                }
+                // 結局 2: 猗窩
+                if (s.moral < 50 && s.train >= 100 && s.hunger < 50) {
+                    this.triggerEnd('end2', "太嚴格又沒吃飽...進化成【猗窩寵物】後死掉了。");
+                    return;
+                }
+                // 結局 3: 童磨
+                if (s.moral < 50 && s.train >= 100 && s.hunger >= 50 && s.fun >= 80) {
+                    this.triggerEnd('end3', "雖然壞壞的但很開心？進化成【童磨寵物】。");
+                    return;
+                }
+                // 結局 4: 桃子
+                if (s.moral > 50 && s.hunger >= 50 && s.fun >= 80 && s.train < 100 ) {
+                    this.triggerEnd('end4', "充滿愛與正義！進化成【桃子寵物】。");
+                    return;
+                }
+                // 結局 5: 善善
+                if (s.moral > 50 && s.train >= 30 && s.fun >= 50) {
+                    this.triggerEnd('end5', "有點膽小但很善良。進化成【善善寵物】。");
+                    return;
+                }
+                // 結局 6: 岩肅
+                if (s.moral > 50 && s.train >= 50 && s.hunger >= 50 && s.fun <= 50) {
+                    this.triggerEnd('end6', "嚴肅而堅定。進化成【岩肅寵物】。");
+                    return;
+                }
+            },
+
+            triggerEnd: function(imgKey, msg) {
+                this.ended = true;
+                clearInterval(this.gameLoop);
+                ui.updatePetImage(images[imgKey]);
+                ui.setMessage(msg);
+                ui.showReset();
+            },
+
+            startBattle: function(endingType) {
+                this.ended = true; 
+                this.isBattle = true;
+                clearInterval(this.gameLoop);
+                
+                if (endingType === 1) {
+                    battle.init(100, 15, 100, 10, images.end1, images.end1_dead, "六眼寵物");
+                } else if (endingType === 8) {
+                    battle.init(100, 10, 100, 10, images.end8, images.end8_dead, "惡鬼寵物");
+                }
+            }
+        };
+
+        // ============================================
+        // 戰鬥系統 (無變動)
+        // ============================================
+        const battle = {
+            bossHP: 100, bossMaxHP: 100, bossAtk: 0,
+            playerHP: 100, playerMaxHP: 100, playerAtk: 0,
+            deadImg: '', bossName: '',
+
+            init: function(bHP, bAtk, pHP, pAtk, startImg, endImg, name) {
+                this.bossHP = bHP; this.bossMaxHP = bHP; this.bossAtk = bAtk;
+                this.playerHP = pHP; this.playerMaxHP = pHP; this.playerAtk = pAtk;
+                this.deadImg = endImg; this.bossName = name;
+
+                ui.updatePetImage(startImg);
+                ui.enterBattleMode();
+                ui.updateBattleStats();
+                ui.setMessage(`遭遇 ${name}！戰鬥開始！`);
+            },
+
+            playerAttack: function() {
+                if (this.playerHP <= 0 || this.bossHP <= 0) return;
+                this.bossHP -= this.playerAtk;
+                ui.animateHit();
+                ui.setMessage(`你攻擊了 ${this.bossName}，造成 ${this.playerAtk} 傷害！`);
+                
+                if (this.bossHP <= 0) {
+                    this.bossHP = 0; this.win();
+                } else {
+                    setTimeout(() => this.bossTurn(), 600);
+                }
+                ui.updateBattleStats();
+            },
+
+            playerHeal: function() {
+                if (this.playerHP <= 0 || this.bossHP <= 0) return;
+                this.playerHP += 10;
+                if (this.playerHP > this.playerMaxHP) this.playerHP = this.playerMaxHP;
+                ui.setMessage(`你喝了藥水，恢復 10 點生命。`);
+                ui.updateBattleStats();
+                setTimeout(() => this.bossTurn(), 600);
+            },
+
+            bossTurn: function() {
+                this.playerHP -= this.bossAtk;
+                if (this.playerHP <= 0) {
+                    this.playerHP = 0; this.lose();
+                } else {
+                    ui.setMessage(`${this.bossName} 發動攻擊！造成 ${this.bossAtk} 傷害！`);
+                }
+                ui.updateBattleStats();
+            },
+
+            win: function() {
+                ui.updatePetImage(this.deadImg);
+                ui.setMessage(`${this.bossName} 死亡... 遊戲結束。`);
+                ui.showReset();
+            },
+
+            lose: function() {
+                ui.setMessage("你的生命值歸零... 遊戲結束。");
+                ui.showReset();
+            }
+        };
+
+        // ============================================
+        // 玩家操作
+        // ============================================
+        const actions = {
+            canAct: function() {
+                if (gameState.ended || gameState.isSleeping || gameState.isBattle) return false;
+                return true;
+            },
+            
+            feed: function() {
+                if (!this.canAct()) return;
+                gameState.stats.hunger += 15;
+                // 移除變髒邏輯
+                ui.setMessage("吃了桃子！真好吃！");
+                ui.showActionImage(images.feed);
+                gameState.checkBounds(); ui.update();
+            },
+            play: function() {
+                if (!this.canAct()) return;
+                gameState.stats.fun += 15;
+                gameState.stats.energy -= 10;
+                // 移除變髒邏輯
+                ui.setMessage("玩得好開心！");
+                ui.showActionImage(images.play);
+                gameState.checkBounds(); ui.update();
+            },
+            // 移除 clean 動作
+            train: function() {
+                if (!this.canAct()) return;
+                gameState.stats.train += 10;
+                gameState.stats.hunger -= 10;
+                gameState.stats.fun -= 10;
+                gameState.stats.energy -= 10;
+                ui.setMessage("努力訓練中...💦");
+                ui.showActionImage(images.train);
+                gameState.checkBounds(); ui.update();
+            },
+            teach: function() {
+                if (!this.canAct()) return;
+                gameState.stats.moral += 10;
+                gameState.stats.fun -= 5;
+                ui.setMessage("學習人生道理...📚");
+                ui.showActionImage(images.teach);
+                gameState.checkBounds(); ui.update();
+            },
+            toggleSleep: function() {
+                if (gameState.ended || gameState.isBattle) return;
+                gameState.isSleeping = !gameState.isSleeping;
+                if(gameState.isSleeping) {
+                    ui.updatePetImage(images.sleep);
+                    ui.setMessage("晚安... zZZ");
+                    document.getElementById('sleep-btn').innerText = "叫醒";
+                } else {
+                    ui.updatePetImage(images.baby);
+                    ui.setMessage("醒來了！");
+                    document.getElementById('sleep-btn').innerText = "睡覺";
+                }
+            }
+        };
+
+        // ============================================
+        // UI 更新
+        // ============================================
+        const ui = {
+            el: {
+                container: document.getElementById('game-container'),
+                img: document.getElementById('pet-img'),
+                msg: document.getElementById('msg'),
+                bars: {
+                    hunger: document.getElementById('hunger-bar'), fun: document.getElementById('fun-bar'),
+                    energy: document.getElementById('energy-bar'), // 移除 clean
+                    train: document.getElementById('train-bar'), moral: document.getElementById('moral-bar')
+                },
+                vals: {
+                    hunger: document.getElementById('hunger-val'), fun: document.getElementById('fun-val'),
+                    energy: document.getElementById('energy-val'), // 移除 clean
+                    train: document.getElementById('train-val'), moral: document.getElementById('moral-val')
+                },
+                battle: {
+                    bossBar: document.getElementById('boss-hp-bar'), bossVal: document.getElementById('boss-hp-val'),
+                    playerBar: document.getElementById('player-hp-bar'), playerVal: document.getElementById('player-hp-val')
+                },
+                resetBtn: document.getElementById('reset-btn')
+            },
+            
+            actionTimer: null,
+
+            update: function() {
+                for (let key in gameState.stats) {
+                    let val = gameState.stats[key];
+                    this.el.bars[key].style.width = val + '%';
+                    this.el.vals[key].innerText = Math.floor(val);
+                }
+            },
+            updateBattleStats: function() {
+                this.el.battle.bossVal.innerText = battle.bossHP;
+                this.el.battle.bossBar.style.width = (battle.bossHP / battle.bossMaxHP * 100) + '%';
+                this.el.battle.playerVal.innerText = battle.playerHP;
+                this.el.battle.playerBar.style.width = (battle.playerHP / battle.playerMaxHP * 100) + '%';
+            },
+
+            setMessage: function(text) { this.el.msg.innerText = text; },
+            
+            updatePetImage: function(src) {
+                if(src) this.el.img.src = src;
+            },
+
+            showActionImage: function(actionImgSrc) {
+                if (!actionImgSrc) return;
+                
+                if (this.actionTimer) clearTimeout(this.actionTimer);
+
+                this.el.img.src = actionImgSrc;
+                this.el.img.classList.add('action-anim');
+
+                this.actionTimer = setTimeout(() => {
+                    this.el.img.classList.remove('action-anim');
+                    if (!gameState.isSleeping && !gameState.ended && !gameState.isBattle) {
+                        this.el.img.src = images.baby;
+                    }
+                }, 1000);
+            },
+
+            animateHit: function() {
+                this.el.img.classList.add('hit');
+                setTimeout(() => this.el.img.classList.remove('hit'), 300);
+            },
+            enterBattleMode: function() {
+                this.el.container.classList.add('battle-mode');
+            },
+            showReset: function() {
+                this.el.resetBtn.style.display = 'grid';
+            },
+            reset: function() {
+                this.el.resetBtn.style.display = 'none';
+                this.el.container.classList.remove('battle-mode');
+                document.getElementById('sleep-btn').innerText = "睡覺";
+                if(this.actionTimer) clearTimeout(this.actionTimer);
+                this.update();
+            }
+        };
+
+        gameState.init();
+    </script>
+</body>
+</html>
